@@ -16,7 +16,7 @@ uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 3
 Use a single worker: prices live in process memory. The shutdown timeout is needed because
 open price streams never end on their own. Settings come from the project's `.env`; also
 `DATABASE_PATH` (default `db/finally.db` in the project root) and `STATIC_DIR` (default
-`backend/static`, served at `/` if it exists).
+`frontend/out` in the project root, served at `/` if it exists).
 
 ## Structure
 

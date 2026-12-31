@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --color-*: initial;
+  --color-ground: #0d1117;
+  --color-panel: #121821;
+  --color-raised: #1b2430;
+  --color-line: #2b3645;
+  --color-ink: #e4e9f0;
+  --color-dim: #93a1b3;
+  --color-white: #ffffff;
+  --color-accent: #ecad0a;
+  --color-primary: #209dd7;
+  --color-submit: #753991;
+  --color-submit-hover: #8a49a9;
+  --color-gain: #45c486;
+  --color-loss: #ff7b80;
+
+  --font-sans: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif;
+}
+
+body {
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* A new price restarts these, because its element is replaced */
+.flash-up {
+  animation: flash-up 500ms ease-out;
+}
+.flash-down {
+  animation: flash-down 500ms ease-out;
+}
+@keyframes flash-up {
+  from {
+    background: rgb(69 196 134 / 45%);
+  }
+}
+@keyframes flash-down {
+  from {
+    background: rgb(255 123 128 / 45%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash-up,
+  .flash-down {
+    animation: none;
+  }
+}

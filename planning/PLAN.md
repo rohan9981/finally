@@ -511,9 +511,12 @@ The frontend is a single-page application with a dense, terminal-inspired layout
 ### Technical Notes
 
 - Use `EventSource` for SSE connection to `/api/stream/prices`
-- Canvas-based charting library preferred (Lightweight Charts or Recharts) for performance
+- Recharts for the line charts and treemap; sparklines are plain SVG. Each price series is capped at 600 points (five minutes)
 - Price flash effect: on receiving a new price, briefly apply a CSS class with background color transition, then remove it
-- All API calls go to the same origin (`/api/*`) — no CORS configuration needed
+- All API calls go to the same origin (`/api/*`) — no CORS configuration needed. In development, `next dev` forwards `/api` to the backend on port 8000
+- Live total value and P&L are computed in the frontend from streamed prices and the last portfolio response, which is refetched after trades and reconnections
+- Connection dot: green while the stream is open, yellow while reconnecting, red after 10 seconds without a connection. The app keeps retrying, and silence on an open stream is not a disconnect
+- Empty states say what will appear and how to make it happen. The value chart always ends at the live value, so it has a line from the start
 - Tailwind CSS for styling with a custom dark theme
 
 ---
@@ -615,39 +618,30 @@ The seven decisions that were listed here were settled on 2026-12-31 and written
 ### 13.2 Contradictions and errors
 
 - **Volume (§4, §11)**: the text says the project's `db/` directory maps to `/app/db`, but the command uses the named volume `finally-data`, which never touches `db/`. *Recommend:* keep the named volume and drop the top-level `db/` from the plan.
-- **Charting library (§10)**: Recharts renders SVG, not canvas. Lightweight Charts is canvas but has no treemap. See 13.4 for a recommendation.
 - **Node version (§11)**: Node 20 reached end of life in April 2026. Use a current LTS release, and `npm ci` instead of `npm install` for reproducible builds.
 
 ### 13.3 Gaps and risks
-
-**Underspecified contracts**
-
-- **Connection dot.** `EventSource.readyState` alone is not enough: when the server is down the browser keeps retrying and stays in `CONNECTING`, so the dot would be yellow forever. *Recommend:* open = green; connecting = yellow, turning red after about 10s without a connection; closed = red. It will stay green if Massive polling fails, since the stream itself is still up. Is that acceptable?
-- **Empty states.** On first launch there are no positions (heatmap), one or zero snapshots (P&L chart) and no price history (main chart). Say what each should show.
 
 **Setup and operations**
 
 - **Missing `.env`.** `docker run --env-file .env` fails if `.env` is absent. Start scripts should create it from `.env.example`. The app should run without an OpenRouter key, with only chat disabled.
 - **Network exposure.** `-p 8000:8000` listens on all interfaces, and there is no login, so anyone on the network could spend your OpenRouter credit. Use `-p 127.0.0.1:8000:8000`. The optional cloud deployment would need some access control first.
-- **Local development.** There is no non-Docker workflow. Next.js on port 3000 needs a way to reach FastAPI on 8000, and rewrites are not supported with `output: 'export'`, so they must be enabled for development only.
 - **Massive free tier.** Please verify that it includes the multi-ticker snapshot endpoint the client uses; it may require a paid plan. Also, the "configurable" poll interval has no environment variable, and the factory always uses 15s.
 
 ### 13.4 Opportunities to simplify
 
 Ordered roughly by value.
 
-1. **Use one charting library.** Recharts covers the line charts, sparklines and treemap. SVG is fast enough here if each series is capped at a few hundred points.
-2. **Compute live values in the frontend.** Total value and P&L can be derived from SSE prices plus the last `/api/portfolio` response, refetched only after a trade. This removes the need for polling.
-3. **Trim the scripts.** One `docker-compose.yml` makes `docker compose up --build` and `docker compose down` work on every platform, replacing four scripts. If the scripts stay as a convenience, make them thin wrappers around it.
-4. **Drop `user_id`.** It is always `"default"`, and real multi-user support would need auth and other changes anyway. If it stays, treat it as a constant and add no user handling elsewhere.
-5. **Use integer primary keys instead of UUIDs.** They are simpler and give an insertion order for `trades`, `chat_messages` and `portfolio_snapshots`. For `positions` and `watchlist`, the ticker itself can be the key.
-6. **Run Playwright from the host.** A second compose file with a browser container is extra machinery; Playwright can test the running app container directly. Use a fresh database for each run either way.
-7. **Defer extras.** Leave Terraform, cloud deployment and tablet layout out until the core works.
+1. **Trim the scripts.** One `docker-compose.yml` makes `docker compose up --build` and `docker compose down` work on every platform, replacing four scripts. If the scripts stay as a convenience, make them thin wrappers around it.
+2. **Drop `user_id`.** It is always `"default"`, and real multi-user support would need auth and other changes anyway. If it stays, treat it as a constant and add no user handling elsewhere.
+3. **Use integer primary keys instead of UUIDs.** They are simpler and give an insertion order for `trades`, `chat_messages` and `portfolio_snapshots`. For `positions` and `watchlist`, the ticker itself can be the key.
+4. **Run Playwright from the host.** A second compose file with a browser container is extra machinery; Playwright can test the running app container directly. Use a fresh database for each run either way.
+5. **Defer extras.** Leave Terraform, cloud deployment and tablet layout out until the core works.
 
 ### 13.5 Suggested build order
 
 1. Backend: database, portfolio, watchlist and chat. **Done 2026-12-31**; see `backend/CLAUDE.md`.
-2. Frontend, which can run in parallel using the formats in §8.
+2. Frontend. **Done 2026-12-31**; see `frontend/README.md`.
 3. Docker, then E2E tests.
 
 ### 13.6 Second pass: market data notes
@@ -656,7 +650,7 @@ The four market data bugs found in this pass (Massive timestamps, runaway simula
 
 **Also worth stating in the plan**
 
-- **Quiet streams (§6).** Events are sent only when prices change, so with Massive the stream is silent between polls. The frontend must not treat silence as a disconnect. A `: ping` comment every 15s would also keep proxies from closing it.
+- **Quiet streams (§6).** With Massive the stream is silent between polls. A `: ping` comment every 15s would keep proxies from closing it.
 - **Closed markets (§6).** With Massive, prices stand still at night and on weekends. *Question:* should trades still fill at the last price? *Recommend:* yes, and show the price's timestamp.
 - **Cerebras is preferred, not guaranteed (§9).** The skill sets only a provider `order`, so OpenRouter may fall back to a slower provider. *Question:* is that acceptable, or should fallbacks be disabled? Allowing them is more reliable, and replies are limited to 30 seconds either way.
 - **Keep this review out of the contract.** `CLAUDE.md` includes this whole file in every agent's context, so undecided recommendations could be mistaken for requirements. Resolve them, or move this section to its own file, before starting the build.
