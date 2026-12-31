@@ -14,8 +14,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/backend/lib/
+/backend/lib64/
 parts/
 sdist/
 var/
@@ -205,3 +205,14 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Frontend (Next.js)
+node_modules/
+.next/
+/frontend/out/
+
+# SQLite runtime database
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

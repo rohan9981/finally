@@ -40,12 +40,18 @@ class GBMSimulator:
 
     The tiny dt (~8.5e-8 for 500ms ticks over 252 trading days * 6.5h/day)
     produces sub-cent moves per tick that accumulate naturally over time.
+
+    Random shocks are kept apart from S as a log offset that fades away, so they
+    add drama without compounding into unrealistic long-run drift.
     """
 
     # 500ms expressed as a fraction of a trading year
     # 252 trading days * 6.5 hours/day * 3600 seconds/hour = 5,896,800 seconds
     TRADING_SECONDS_PER_YEAR = 252 * 6.5 * 3600  # 5,896,800
     DEFAULT_DT = 0.5 / TRADING_SECONDS_PER_YEAR  # ~8.48e-8
+
+    # A shock loses half its size every 120 steps (~1 minute at 500ms per step)
+    SHOCK_DECAY = 0.5 ** (1 / 120)
 
     def __init__(
         self,
@@ -58,7 +64,8 @@ class GBMSimulator:
 
         # Per-ticker state
         self._tickers: list[str] = []
-        self._prices: dict[str, float] = {}
+        self._prices: dict[str, float] = {}  # Underlying GBM price, without shocks
+        self._shocks: dict[str, float] = {}  # Fading log offset from random events
         self._params: dict[str, dict[str, float]] = {}
 
         # Cholesky decomposition of the correlation matrix (for correlated moves)
@@ -99,13 +106,14 @@ class GBMSimulator:
             drift = (mu - 0.5 * sigma**2) * self._dt
             diffusion = sigma * math.sqrt(self._dt) * z_correlated[i]
             self._prices[ticker] *= math.exp(drift + diffusion)
+            self._shocks[ticker] *= self.SHOCK_DECAY
 
             # Random event: ~0.1% chance per tick per ticker
             # With 10 tickers at 2 ticks/sec, expect an event ~every 50 seconds
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
-                self._prices[ticker] *= 1 + shock_magnitude * shock_sign
+                self._shocks[ticker] += math.log1p(shock_magnitude * shock_sign)
                 logger.debug(
                     "Random event on %s: %.1f%% %s",
                     ticker,
@@ -113,7 +121,7 @@ class GBMSimulator:
                     "up" if shock_sign > 0 else "down",
                 )
 
-            result[ticker] = round(self._prices[ticker], 2)
+            result[ticker] = round(self._current_price(ticker), 2)
 
         return result
 
@@ -130,12 +138,13 @@ class GBMSimulator:
             return
         self._tickers.remove(ticker)
         del self._prices[ticker]
+        del self._shocks[ticker]
         del self._params[ticker]
         self._rebuild_cholesky()
 
     def get_price(self, ticker: str) -> float | None:
         """Current price for a ticker, or None if not tracked."""
-        return self._prices.get(ticker)
+        return self._current_price(ticker) if ticker in self._prices else None
 
     def get_tickers(self) -> list[str]:
         """Return the list of currently tracked tickers."""
@@ -143,12 +152,17 @@ class GBMSimulator:
 
     # --- Internals ---
 
+    def _current_price(self, ticker: str) -> float:
+        """Underlying price with any remaining shock applied."""
+        return self._prices[ticker] * math.exp(self._shocks[ticker])
+
     def _add_ticker_internal(self, ticker: str) -> None:
         """Add a ticker without rebuilding Cholesky (for batch initialization)."""
         if ticker in self._prices:
             return
         self._tickers.append(ticker)
         self._prices[ticker] = SEED_PRICES.get(ticker, random.uniform(50.0, 300.0))
+        self._shocks[ticker] = 0.0
         self._params[ticker] = TICKER_PARAMS.get(ticker, dict(DEFAULT_PARAMS))
 
     def _rebuild_cholesky(self) -> None:

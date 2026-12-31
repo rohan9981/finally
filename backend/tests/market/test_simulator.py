@@ -116,6 +116,22 @@ class TestGBMSimulator:
         corr = GBMSimulator._pairwise_correlation("AAPL", "JPM")
         assert corr == 0.3
 
+    def test_shock_moves_price_suddenly(self):
+        """Test that an event moves the price 2-5% in a single step."""
+        sim = GBMSimulator(tickers=["AAPL"], dt=0.0, event_probability=1.0)
+        price = sim.step()["AAPL"]
+        move = abs(price / SEED_PRICES["AAPL"] - 1)
+        assert 0.0199 <= move <= 0.0501
+
+    def test_shock_fades_back(self):
+        """Test that a shock decays, so shocks don't compound into runaway prices."""
+        sim = GBMSimulator(tickers=["AAPL"], dt=0.0, event_probability=1.0)
+        sim.step()
+        sim._event_prob = 0.0
+        for _ in range(1200):  # 10 minutes of 500ms steps
+            price = sim.step()["AAPL"]
+        assert abs(price / SEED_PRICES["AAPL"] - 1) < 0.001
+
     def test_default_dt_is_reasonable(self):
         """Test that default dt is a reasonable small value."""
         assert 0 < GBMSimulator.DEFAULT_DT < 0.0001
