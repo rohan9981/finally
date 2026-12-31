@@ -1,0 +1,1 @@
+Review the documentation file in the palnning folder called $ARGUMENTS and add questions,clarifications or feedback to a new section at the end,along with any opportunity to simplify
