@@ -1,0 +1,11 @@
+# Only what the image needs; in particular, never the .env file
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app
+!frontend
+frontend/node_modules
+frontend/.next
+frontend/out
+**/__pycache__
+**/.env*

@@ -1,0 +1,15 @@
+# The production image with mock AI, simulated prices and a database in memory,
+# separate from the real app and its data
+name: finally-test
+
+services:
+  app:
+    build: ..
+    image: finally-test
+    ports:
+      - "127.0.0.1:8001:8000"
+    environment:
+      LLM_MOCK: "true"
+      MASSIVE_API_KEY: ""
+    tmpfs:
+      - /app/db:mode=1777

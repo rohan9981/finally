@@ -216,3 +216,7 @@ node_modules/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Browser tests
+/test/test-results/
+/test/playwright-report/

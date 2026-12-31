@@ -76,7 +76,7 @@ The user runs a single Docker command (or a provided start script). A browser op
 | SSE over WebSockets | One-way push is all we need; simpler, no bidirectional complexity, universal browser support |
 | Static Next.js export | Single origin, no CORS issues, one port, one container, simple deployment |
 | SQLite over Postgres | No auth = no multi-user = no need for a database server; self-contained, zero config |
-| Single Docker container | Students run one command; no docker-compose for production, no service orchestration |
+| Single Docker container | Students run one command; docker-compose only wraps that one container |
 | uv for Python | Fast, modern Python project management; reproducible lockfile; what students should learn |
 | Market orders only | Eliminates order book, limit order logic, partial fills — dramatically simpler portfolio math |
 
@@ -98,10 +98,9 @@ finally/
 │   ├── start_windows.ps1     # Launch Docker container (Windows PowerShell)
 │   └── stop_windows.ps1      # Stop Docker container (Windows PowerShell)
 ├── test/                     # Playwright E2E tests + docker-compose.test.yml
-├── db/                       # Volume mount target (SQLite file lives here at runtime)
-│   └── .gitkeep              # Directory exists in repo; finally.db is gitignored
+├── db/                       # SQLite file when running without Docker (created as needed, gitignored)
 ├── Dockerfile                # Multi-stage build (Node → Python)
-├── docker-compose.yml        # Optional convenience wrapper
+├── docker-compose.yml        # Ports, volume and settings for the container
 ├── .env                      # Environment variables (gitignored, .env.example committed)
 └── .gitignore
 ```
@@ -111,10 +110,10 @@ finally/
 - **`frontend/`** is a self-contained Next.js project. It knows nothing about Python. It talks to the backend via `/api/*` endpoints and `/api/stream/*` SSE endpoints. Internal structure is up to the Frontend Engineer agent.
 - **`backend/`** is a self-contained uv project with its own `pyproject.toml`. It owns all server logic including database initialization, schema, seed data, API routes, SSE streaming, market data, and LLM integration. Internal structure is up to the Backend/Market Data agents.
 - **`backend/app/db/`** contains schema SQL definitions and seed logic. The backend initializes the database at startup — creating tables and seeding default data if the SQLite file doesn't exist or is empty.
-- **`db/`** at the top level is the runtime volume mount point. The SQLite file (`db/finally.db`) is created here by the backend and persists across container restarts via Docker volume.
+- **`db/`** at the top level is where the backend creates `finally.db` when it runs without Docker. In Docker the database is in the named volume `finally-data` instead.
 - **`planning/`** contains project-wide documentation, including this plan. All agents reference files here as the shared contract.
 - **`test/`** contains Playwright E2E tests and supporting infrastructure (e.g., `docker-compose.test.yml`). Unit tests live within `frontend/` and `backend/` respectively, following each framework's conventions.
-- **`scripts/`** contains start/stop scripts that wrap Docker commands.
+- **`scripts/`** contains start/stop scripts, thin wrappers around `docker compose`.
 
 ---
 
@@ -526,50 +525,35 @@ The frontend is a single-page application with a dense, terminal-inspired layout
 ### Multi-Stage Dockerfile
 
 ```
-Stage 1: Node 20 slim
-  - Copy frontend/
-  - npm install && npm run build (produces static export)
+Stage 1: Node 24 slim
+  - npm ci && npm run build (produces static export)
 
 Stage 2: Python 3.12 slim
-  - Install uv
-  - Copy backend/
-  - uv sync (install Python dependencies from lockfile)
-  - Copy frontend build output into a static/ directory
-  - Expose port 8000
+  - uv sync from the lockfile, without development tools
+  - Copy backend/app and the frontend build
+  - Run as a non-root user that can write only to /app/db
   - CMD: uvicorn serving app.main:app with one worker and --timeout-graceful-shutdown 3
 ```
 
-FastAPI serves the static frontend files and all API routes on port 8000. Use one worker only, because prices live in process memory. Set `DATABASE_PATH=/app/db/finally.db` and `STATIC_DIR` to the copied frontend build.
+FastAPI serves the static frontend files and all API routes on port 8000. Use one worker only, because prices live in process memory.
 
-### Docker Volume
+### Docker Compose
 
-The SQLite database persists via a named Docker volume:
+`docker-compose.yml` runs the image with:
 
-```bash
-docker run -v finally-data:/app/db -p 8000:8000 --env-file .env finally
-```
-
-The `db/` directory in the project root maps to `/app/db` in the container. The backend writes `finally.db` to this path.
+- Port 8000 published on `127.0.0.1` only. There is no login, so anyone who could reach the app could spend the user's OpenRouter credit
+- The database in the named volume `finally-data`, mounted at `/app/db`
+- Settings from `.env`, if it exists
 
 ### Start/Stop Scripts
 
-**`scripts/start_mac.sh`** (macOS/Linux):
-- Builds the Docker image if not already built (or if `--build` flag passed)
-- Runs the container with the volume mount, port mapping, and `.env` file
-- Prints the URL to access the app
-- Optionally opens the browser
+`scripts/start_mac.sh` (also Linux) and `scripts/start_windows.ps1` check that Docker is running, create `.env` from `.env.example` if it is missing, start the app, wait until it is healthy and open the browser. They build the image if there is none, or when passed `--build` (`-Build` on Windows).
 
-**`scripts/stop_mac.sh`** (macOS/Linux):
-- Stops and removes the running container
-- Does NOT remove the volume (data persists)
-
-**`scripts/start_windows.ps1`** / **`scripts/stop_windows.ps1`**: PowerShell equivalents for Windows.
-
-All scripts should be idempotent — safe to run multiple times.
+`scripts/stop_mac.sh` and `scripts/stop_windows.ps1` remove the container but keep the volume, so data persists. All scripts are safe to run repeatedly.
 
 ### Optional Cloud Deployment
 
-The container is designed to deploy to AWS App Runner, Render, or any container platform. A Terraform configuration for App Runner may be provided in a `deploy/` directory as a stretch goal, but is not part of the core build.
+The container is designed to deploy to AWS App Runner, Render, or any container platform. A Terraform configuration for App Runner may be provided in a `deploy/` directory as a stretch goal, but is not part of the core build. It would need access control first.
 
 ---
 
@@ -592,7 +576,7 @@ The container is designed to deploy to AWS App Runner, Render, or any container 
 
 ### E2E Tests (in `test/`)
 
-**Infrastructure**: A separate `docker-compose.test.yml` in `test/` that spins up the app container plus a Playwright container. This keeps browser dependencies out of the production image.
+**Infrastructure**: Playwright runs on the host and tests the production image, started by `test/docker-compose.test.yml` on port 8001. Each test gets a new container with an empty in-memory database, separate from the real app and its data.
 
 **Environment**: Tests run with `LLM_MOCK=true` by default for speed and determinism.
 
@@ -607,50 +591,11 @@ The container is designed to deploy to AWS App Runner, Render, or any container 
 
 ---
 
-## 13. Review: Questions, Clarifications & Simplifications
+## 13. Open Questions
 
-*Reviewed 2026-12-30 and again 2026-12-31 against this plan and the completed code in `backend/app/market/`. The second pass added 13.6 and corrected the connection dot item in 13.3. Apart from 13.1, nothing here is decided yet. Once an item is resolved, update the relevant section above and delete it from this list, so agents have one source of truth.*
+The plan was reviewed on 2026-12-30 and 2026-12-31, and everything decided since is in the sections above. These points are still open, and none is a requirement.
 
-### 13.1 Settled decisions
-
-The seven decisions that were listed here were settled on 2026-12-31 and written into §6 to §10, along with the API formats in §8.
-
-### 13.2 Contradictions and errors
-
-- **Volume (§4, §11)**: the text says the project's `db/` directory maps to `/app/db`, but the command uses the named volume `finally-data`, which never touches `db/`. *Recommend:* keep the named volume and drop the top-level `db/` from the plan.
-- **Node version (§11)**: Node 20 reached end of life in April 2026. Use a current LTS release, and `npm ci` instead of `npm install` for reproducible builds.
-
-### 13.3 Gaps and risks
-
-**Setup and operations**
-
-- **Missing `.env`.** `docker run --env-file .env` fails if `.env` is absent. Start scripts should create it from `.env.example`. The app should run without an OpenRouter key, with only chat disabled.
-- **Network exposure.** `-p 8000:8000` listens on all interfaces, and there is no login, so anyone on the network could spend your OpenRouter credit. Use `-p 127.0.0.1:8000:8000`. The optional cloud deployment would need some access control first.
-- **Massive free tier.** Please verify that it includes the multi-ticker snapshot endpoint the client uses; it may require a paid plan. Also, the "configurable" poll interval has no environment variable, and the factory always uses 15s.
-
-### 13.4 Opportunities to simplify
-
-Ordered roughly by value.
-
-1. **Trim the scripts.** One `docker-compose.yml` makes `docker compose up --build` and `docker compose down` work on every platform, replacing four scripts. If the scripts stay as a convenience, make them thin wrappers around it.
-2. **Drop `user_id`.** It is always `"default"`, and real multi-user support would need auth and other changes anyway. If it stays, treat it as a constant and add no user handling elsewhere.
-3. **Use integer primary keys instead of UUIDs.** They are simpler and give an insertion order for `trades`, `chat_messages` and `portfolio_snapshots`. For `positions` and `watchlist`, the ticker itself can be the key.
-4. **Run Playwright from the host.** A second compose file with a browser container is extra machinery; Playwright can test the running app container directly. Use a fresh database for each run either way.
-5. **Defer extras.** Leave Terraform, cloud deployment and tablet layout out until the core works.
-
-### 13.5 Suggested build order
-
-1. Backend: database, portfolio, watchlist and chat. **Done 2026-12-31**; see `backend/CLAUDE.md`.
-2. Frontend. **Done 2026-12-31**; see `frontend/README.md`.
-3. Docker, then E2E tests.
-
-### 13.6 Second pass: market data notes
-
-The four market data bugs found in this pass (Massive timestamps, runaway simulator shocks, shared stream router, unsignalled removals) were fixed on 2026-12-31.
-
-**Also worth stating in the plan**
-
-- **Quiet streams (§6).** With Massive the stream is silent between polls. A `: ping` comment every 15s would keep proxies from closing it.
-- **Closed markets (§6).** With Massive, prices stand still at night and on weekends. *Question:* should trades still fill at the last price? *Recommend:* yes, and show the price's timestamp.
-- **Cerebras is preferred, not guaranteed (§9).** The skill sets only a provider `order`, so OpenRouter may fall back to a slower provider. *Question:* is that acceptable, or should fallbacks be disabled? Allowing them is more reliable, and replies are limited to 30 seconds either way.
-- **Keep this review out of the contract.** `CLAUDE.md` includes this whole file in every agent's context, so undecided recommendations could be mistaken for requirements. Resolve them, or move this section to its own file, before starting the build.
+- **Massive access.** Real market data has not been tested against the live service. Check that your Massive plan includes the multi-ticker snapshot endpoint, which may need a paid plan. The poll interval is fixed at 15 seconds.
+- **Closed markets.** With Massive, prices stand still at night and on weekends, and trades fill at the last price. Should the UI show how old a price is?
+- **Failed polling.** The connection dot stays green if Massive polling fails, because the stream to the browser is still open. Is that acceptable?
+- **LLM provider.** Cerebras is preferred, but OpenRouter may fall back to a slower provider. Replies are limited to 30 seconds either way.
