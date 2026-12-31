@@ -38,7 +38,9 @@ class MassiveDataSource(MarketDataSource):
         self._task: asyncio.Task | None = None
         self._client: RESTClient | None = None
 
-    async def start(self, tickers: list[str]) -> None:
+    async def start(
+        self, tickers: list[str], initial_prices: dict[str, float] | None = None
+    ) -> None:
         self._client = RESTClient(api_key=self._api_key)
         self._tickers = list(tickers)
 
@@ -63,7 +65,7 @@ class MassiveDataSource(MarketDataSource):
         self._client = None
         logger.info("Massive poller stopped")
 
-    async def add_ticker(self, ticker: str) -> None:
+    async def add_ticker(self, ticker: str, initial_price: float | None = None) -> None:
         ticker = ticker.upper().strip()
         if ticker not in self._tickers:
             self._tickers.append(ticker)
@@ -97,6 +99,8 @@ class MassiveDataSource(MarketDataSource):
             snapshots = await asyncio.to_thread(self._fetch_snapshots)
             processed = 0
             for snap in snapshots:
+                if snap.ticker not in self._tickers:
+                    continue  # Removed while the request was in flight
                 try:
                     price = snap.last_trade.price
                     # Massive timestamps are Unix nanoseconds → convert to seconds
@@ -105,6 +109,7 @@ class MassiveDataSource(MarketDataSource):
                         ticker=snap.ticker,
                         price=price,
                         timestamp=timestamp,
+                        reference_price=snap.prev_day.close if snap.prev_day else None,
                     )
                     processed += 1
                 except (AttributeError, TypeError) as e:

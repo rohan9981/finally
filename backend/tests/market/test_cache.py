@@ -81,6 +81,21 @@ class TestPriceCache:
         cache.remove("NOPE")
         assert cache.version == v0
 
+    def test_day_change_uses_first_price(self):
+        """Test that daily change is measured from the first price seen."""
+        cache = PriceCache()
+        cache.update("AAPL", 200.00)
+        cache.update("AAPL", 210.00)
+        update = cache.update("AAPL", 220.00)
+        assert update.day_change_percent == 10.0
+        assert update.to_dict()["day_change_percent"] == 10.0
+
+    def test_day_change_uses_given_reference(self):
+        """Test that a given reference price (previous close) is used and kept."""
+        cache = PriceCache()
+        cache.update("AAPL", 110.00, reference_price=100.00)
+        assert cache.update("AAPL", 120.00).day_change_percent == 20.0
+
     def test_get_price_convenience(self):
         """Test the convenience get_price method."""
         cache = PriceCache()

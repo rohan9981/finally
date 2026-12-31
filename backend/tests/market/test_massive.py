@@ -45,6 +45,34 @@ class TestMassiveDataSource:
         assert cache.get_price("AAPL") == 190.50
         assert cache.get_price("GOOGL") == 175.25
 
+    async def test_day_change_from_previous_close(self):
+        """Test that daily change is measured from the previous close."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL"]
+        source._client = MagicMock()
+        snapshot = TickerSnapshot.from_dict(
+            {"ticker": "AAPL", "lastTrade": {"p": 110.0, "t": 1}, "prevDay": {"c": 100.0}}
+        )
+        with patch.object(source, "_fetch_snapshots", return_value=[snapshot]):
+            await source._poll_once()
+        assert cache.get("AAPL").day_change_percent == 10.0
+
+    async def test_ticker_removed_during_poll_stays_removed(self):
+        """Test that a poll already in flight can't bring back a removed ticker."""
+        cache = PriceCache()
+        source = MassiveDataSource(api_key="test-key", price_cache=cache)
+        source._tickers = ["AAPL"]
+        source._client = MagicMock()
+
+        def fetch_while_removed():
+            source._tickers = []
+            return [_make_snapshot("AAPL", 190.50, 1707580800000000000)]
+
+        with patch.object(source, "_fetch_snapshots", side_effect=fetch_while_removed):
+            await source._poll_once()
+        assert "AAPL" not in cache
+
     async def test_malformed_snapshot_skipped(self):
         """Test that malformed snapshots are skipped gracefully."""
         cache = PriceCache()

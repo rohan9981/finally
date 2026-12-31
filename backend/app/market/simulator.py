@@ -58,6 +58,7 @@ class GBMSimulator:
         tickers: list[str],
         dt: float = DEFAULT_DT,
         event_probability: float = 0.001,
+        initial_prices: dict[str, float] | None = None,
     ) -> None:
         self._dt = dt
         self._event_prob = event_probability
@@ -73,7 +74,7 @@ class GBMSimulator:
 
         # Initialize all starting tickers
         for ticker in tickers:
-            self._add_ticker_internal(ticker)
+            self._add_ticker_internal(ticker, (initial_prices or {}).get(ticker))
         self._rebuild_cholesky()
 
     # --- Public API ---
@@ -125,11 +126,11 @@ class GBMSimulator:
 
         return result
 
-    def add_ticker(self, ticker: str) -> None:
+    def add_ticker(self, ticker: str, initial_price: float | None = None) -> None:
         """Add a ticker to the simulation. Rebuilds the correlation matrix."""
         if ticker in self._prices:
             return
-        self._add_ticker_internal(ticker)
+        self._add_ticker_internal(ticker, initial_price)
         self._rebuild_cholesky()
 
     def remove_ticker(self, ticker: str) -> None:
@@ -156,12 +157,14 @@ class GBMSimulator:
         """Underlying price with any remaining shock applied."""
         return self._prices[ticker] * math.exp(self._shocks[ticker])
 
-    def _add_ticker_internal(self, ticker: str) -> None:
+    def _add_ticker_internal(self, ticker: str, initial_price: float | None = None) -> None:
         """Add a ticker without rebuilding Cholesky (for batch initialization)."""
         if ticker in self._prices:
             return
         self._tickers.append(ticker)
-        self._prices[ticker] = SEED_PRICES.get(ticker, random.uniform(50.0, 300.0))
+        self._prices[ticker] = initial_price or SEED_PRICES.get(
+            ticker, random.uniform(50.0, 300.0)
+        )
         self._shocks[ticker] = 0.0
         self._params[ticker] = TICKER_PARAMS.get(ticker, dict(DEFAULT_PARAMS))
 
@@ -218,6 +221,8 @@ class SimulatorDataSource(MarketDataSource):
     `update_interval` seconds and writes results to the PriceCache.
     """
 
+    simulated = True
+
     def __init__(
         self,
         price_cache: PriceCache,
@@ -230,10 +235,13 @@ class SimulatorDataSource(MarketDataSource):
         self._sim: GBMSimulator | None = None
         self._task: asyncio.Task | None = None
 
-    async def start(self, tickers: list[str]) -> None:
+    async def start(
+        self, tickers: list[str], initial_prices: dict[str, float] | None = None
+    ) -> None:
         self._sim = GBMSimulator(
             tickers=tickers,
             event_probability=self._event_prob,
+            initial_prices=initial_prices,
         )
         # Seed the cache with initial prices so SSE has data immediately
         for ticker in tickers:
@@ -253,9 +261,9 @@ class SimulatorDataSource(MarketDataSource):
         self._task = None
         logger.info("Simulator stopped")
 
-    async def add_ticker(self, ticker: str) -> None:
+    async def add_ticker(self, ticker: str, initial_price: float | None = None) -> None:
         if self._sim:
-            self._sim.add_ticker(ticker)
+            self._sim.add_ticker(ticker, initial_price)
             # Seed cache immediately so the ticker has a price right away
             price = self._sim.get_price(ticker)
             if price is not None:

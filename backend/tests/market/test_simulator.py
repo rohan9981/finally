@@ -59,6 +59,13 @@ class TestGBMSimulator:
         assert price is not None
         assert 50.0 <= price <= 300.0
 
+    def test_initial_price_overrides_seed(self):
+        """Test that saved prices are resumed instead of seed prices."""
+        sim = GBMSimulator(tickers=["AAPL"], initial_prices={"AAPL": 123.45})
+        sim.add_ticker("PYPL", 67.89)
+        assert sim.get_price("AAPL") == 123.45
+        assert sim.get_price("PYPL") == 67.89
+
     def test_empty_step(self):
         """Test stepping with no tickers."""
         sim = GBMSimulator(tickers=[])

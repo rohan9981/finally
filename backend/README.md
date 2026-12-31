@@ -22,19 +22,19 @@ FastAPI backend for the FinAlly AI Trading Workstation.
 
 ```bash
 # Install dependencies
-uv sync --dev
+uv sync --extra dev
 
 # Run all tests
-uv run pytest
+uv run --extra dev pytest
 
 # Run with coverage
-uv run pytest --cov=app --cov-report=html
+uv run --extra dev pytest --cov=app --cov-report=html
 
 # Run specific test file
-uv run pytest tests/market/test_simulator.py
+uv run --extra dev pytest tests/market/test_simulator.py
 
 # Run with verbose output
-uv run pytest -v
+uv run --extra dev pytest -v
 ```
 
 ## Environment Variables
@@ -45,11 +45,11 @@ uv run pytest -v
 
 ```bash
 # Install dependencies
-uv sync --dev
+uv sync --extra dev
 
 # Run linter
-uv run ruff check .
+uv run --extra dev ruff check .
 
 # Format code
-uv run ruff format .
+uv run --extra dev ruff format .
 ```

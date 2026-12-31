@@ -88,7 +88,7 @@ The user runs a single Docker command (or a provided start script). A browser op
 finally/
 ├── frontend/                 # Next.js TypeScript project (static export)
 ├── backend/                  # FastAPI uv project (Python)
-│   └── db/                   # Schema definitions, seed data, migration logic
+│   └── app/db/               # Schema definitions and seed data
 ├── planning/                 # Project-wide documentation for agents
 │   ├── PLAN.md               # This document
 │   └── ...                   # Additional agent reference docs
@@ -110,7 +110,7 @@ finally/
 
 - **`frontend/`** is a self-contained Next.js project. It knows nothing about Python. It talks to the backend via `/api/*` endpoints and `/api/stream/*` SSE endpoints. Internal structure is up to the Frontend Engineer agent.
 - **`backend/`** is a self-contained uv project with its own `pyproject.toml`. It owns all server logic including database initialization, schema, seed data, API routes, SSE streaming, market data, and LLM integration. Internal structure is up to the Backend/Market Data agents.
-- **`backend/db/`** contains schema SQL definitions and seed logic. The backend initializes the database at startup — creating tables and seeding default data if the SQLite file doesn't exist or is empty.
+- **`backend/app/db/`** contains schema SQL definitions and seed logic. The backend initializes the database at startup — creating tables and seeding default data if the SQLite file doesn't exist or is empty.
 - **`db/`** at the top level is the runtime volume mount point. The SQLite file (`db/finally.db`) is created here by the backend and persists across container restarts via Docker volume.
 - **`planning/`** contains project-wide documentation, including this plan. All agents reference files here as the shared contract.
 - **`test/`** contains Playwright E2E tests and supporting infrastructure (e.g., `docker-compose.test.yml`). Unit tests live within `frontend/` and `backend/` respectively, following each framework's conventions.
@@ -489,6 +489,8 @@ When `LLM_MOCK=true`, the backend returns deterministic mock responses instead o
 - Development without an API key
 - CI/CD pipelines
 
+The mock recognises these phrases anywhere in a message, ignoring case: `buy 5 AAPL`, `sell 5 AAPL`, `add PYPL` and `remove PYPL`. It requests that action; anything else gets a fixed greeting with no actions.
+
 ---
 
 ## 10. Frontend Design
@@ -531,10 +533,10 @@ Stage 2: Python 3.12 slim
   - uv sync (install Python dependencies from lockfile)
   - Copy frontend build output into a static/ directory
   - Expose port 8000
-  - CMD: uvicorn serving FastAPI app
+  - CMD: uvicorn serving app.main:app with one worker and --timeout-graceful-shutdown 3
 ```
 
-FastAPI serves the static frontend files and all API routes on port 8000.
+FastAPI serves the static frontend files and all API routes on port 8000. Use one worker only, because prices live in process memory. Set `DATABASE_PATH=/app/db/finally.db` and `STATIC_DIR` to the copied frontend build.
 
 ### Docker Volume
 
@@ -612,20 +614,14 @@ The seven decisions that were listed here were settled on 2026-12-31 and written
 
 ### 13.2 Contradictions and errors
 
-- **Schema location (§4)**: `backend/db/` is outside the `app` package, and `pyproject.toml` packages only `app`. Use `backend/app/db/`, which also avoids confusion with the top-level `db/`.
 - **Volume (§4, §11)**: the text says the project's `db/` directory maps to `/app/db`, but the command uses the named volume `finally-data`, which never touches `db/`. *Recommend:* keep the named volume and drop the top-level `db/` from the plan.
 - **Charting library (§10)**: Recharts renders SVG, not canvas. Lightweight Charts is canvas but has no treemap. See 13.4 for a recommendation.
 - **Node version (§11)**: Node 20 reached end of life in April 2026. Use a current LTS release, and `npm ci` instead of `npm install` for reproducible builds.
 
 ### 13.3 Gaps and risks
 
-**Will cause bugs**
-
-- **The LLM call can freeze price streaming.** The `cerebras` skill's examples use the synchronous `completion()`. Inside an `async` route this blocks the event loop, stalling SSE for everyone. Use `acompletion()` or a plain `def` route. Specify a timeout; §8 defines the error response.
-
 **Underspecified contracts**
 
-- **Mock LLM behavior (§5, §9).** E2E tests need fixed triggers, e.g. "buy 5 AAPL" always produces that trade and anything else a fixed greeting.
 - **Connection dot.** `EventSource.readyState` alone is not enough: when the server is down the browser keeps retrying and stays in `CONNECTING`, so the dot would be yellow forever. *Recommend:* open = green; connecting = yellow, turning red after about 10s without a connection; closed = red. It will stay green if Massive polling fails, since the stream itself is still up. Is that acceptable?
 - **Empty states.** On first launch there are no positions (heatmap), one or zero snapshots (P&L chart) and no price history (main chart). Say what each should show.
 
@@ -650,7 +646,7 @@ Ordered roughly by value.
 
 ### 13.5 Suggested build order
 
-1. Backend: database, portfolio, watchlist, then chat with the mock LLM.
+1. Backend: database, portfolio, watchlist and chat. **Done 2026-12-31**; see `backend/CLAUDE.md`.
 2. Frontend, which can run in parallel using the formats in §8.
 3. Docker, then E2E tests.
 
@@ -660,8 +656,7 @@ The four market data bugs found in this pass (Massive timestamps, runaway simula
 
 **Also worth stating in the plan**
 
-- **Run one uvicorn worker (§11).** The price cache and simulator live in process memory. With more workers, each would have its own prices, and trades could fill at a price the user never saw.
 - **Quiet streams (§6).** Events are sent only when prices change, so with Massive the stream is silent between polls. The frontend must not treat silence as a disconnect. A `: ping` comment every 15s would also keep proxies from closing it.
 - **Closed markets (§6).** With Massive, prices stand still at night and on weekends. *Question:* should trades still fill at the last price? *Recommend:* yes, and show the price's timestamp.
-- **Cerebras is preferred, not guaranteed (§9).** The skill sets only a provider `order`, so OpenRouter may fall back to a slower provider. *Question:* is that acceptable, or should fallbacks be disabled? Allowing them is more reliable, but makes the timeout in 13.3 more important.
+- **Cerebras is preferred, not guaranteed (§9).** The skill sets only a provider `order`, so OpenRouter may fall back to a slower provider. *Question:* is that acceptable, or should fallbacks be disabled? Allowing them is more reliable, and replies are limited to 30 seconds either way.
 - **Keep this review out of the contract.** `CLAUDE.md` includes this whole file in every agent's context, so undecided recommendations could be mistaken for requirements. Resolve them, or move this section to its own file, before starting the build.

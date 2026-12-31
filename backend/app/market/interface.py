@@ -22,11 +22,17 @@ class MarketDataSource(ABC):
         await source.stop()
     """
 
+    # True if prices are invented, and so must be saved to survive a restart
+    simulated = False
+
     @abstractmethod
-    async def start(self, tickers: list[str]) -> None:
+    async def start(
+        self, tickers: list[str], initial_prices: dict[str, float] | None = None
+    ) -> None:
         """Begin producing price updates for the given tickers.
 
         Starts a background task that periodically writes to the PriceCache.
+        initial_prices are saved prices to resume from; real data sources ignore them.
         Must be called exactly once. Calling start() twice is undefined behavior.
         """
 
@@ -39,7 +45,7 @@ class MarketDataSource(ABC):
         """
 
     @abstractmethod
-    async def add_ticker(self, ticker: str) -> None:
+    async def add_ticker(self, ticker: str, initial_price: float | None = None) -> None:
         """Add a ticker to the active set. No-op if already present.
 
         The next update cycle will include this ticker.
